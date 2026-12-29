@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Enums\ProductStatus;
 use App\Enums\VendorStatus;
+use App\Notifications\StockAlertNotification;
+use App\Support\Notifier;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -44,6 +46,32 @@ class Product extends Model
         static::creating(function (Product $product) {
             $product->slug = static::uniqueSlug($product->name);
         });
+
+        static::updated(function (Product $product): void {
+            if ($product->wasChanged('stock')) {
+                $product->notifyStockChange((int) $product->getOriginal('stock'), $product->stock);
+            }
+        });
+    }
+
+    public function notifyStockChange(int $previous, int $remaining): void
+    {
+        $threshold = (int) config('shop.low_stock_threshold');
+        $soldOut = $remaining === 0 && $previous > 0;
+        $becameLow = $previous > $threshold && $remaining > 0 && $remaining <= $threshold;
+
+        if ((! $soldOut && ! $becameLow) || ! $this->is_active || $this->status !== ProductStatus::Active) {
+            return;
+        }
+
+        $this->loadMissing('vendor.vendorProfile');
+        $vendor = $this->vendor;
+        if (! $vendor?->is_active || ! $vendor->vendorProfile?->isApproved()) {
+            return;
+        }
+
+        $alert = new StockAlertNotification($this->id, $this->name, $this->sku, $remaining);
+        $this->getConnection()->afterCommit(fn () => Notifier::send($vendor, $alert));
     }
 
     public static function uniqueSlug(string $name): string

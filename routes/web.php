@@ -9,3 +9,6 @@ Route::get('/', [HealthController::class, 'page'])->withoutMiddleware('web')->na
 Route::view('/admin/categories', 'admin.categories')
     ->withoutMiddleware('web')
     ->name('admin.categories');
+
+Route::view('/admin/banners', 'admin.banners')->withoutMiddleware('web')->name('admin.banners');
+Route::view('/banners/preview', 'banners')->withoutMiddleware('web')->name('banners.preview');

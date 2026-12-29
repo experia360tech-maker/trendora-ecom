@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AddressController;
 use App\Http\Controllers\Api\V1\Admin\ArrivalSettingsController;
+use App\Http\Controllers\Api\V1\Admin\BannerController as AdminBannerController;
 use App\Http\Controllers\Api\V1\Admin\CategoryController as AdminCategoryController;
 use App\Http\Controllers\Api\V1\Admin\CouponController as AdminCouponController;
 use App\Http\Controllers\Api\V1\Admin\CustomerController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\Api\V1\Admin\ReportController as AdminReportController;
 use App\Http\Controllers\Api\V1\Admin\ReviewController as AdminReviewController;
 use App\Http\Controllers\Api\V1\Admin\VendorController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\BannerController;
 use App\Http\Controllers\Api\V1\CartController;
 use App\Http\Controllers\Api\V1\CategoryController;
 use App\Http\Controllers\Api\V1\CheckoutController;
@@ -41,6 +43,9 @@ Route::prefix('v1')->group(function () {
     Route::get('images/{image}', ImageController::class)->whereUuid('image')->name('images.show');
 
     Route::get('health', [HealthController::class, 'show'])->name('api.health');
+
+    Route::get('banners', [BannerController::class, 'index']);
+    Route::post('banners/{banner}/events', [BannerController::class, 'track'])->whereNumber('banner')->middleware('throttle:120,1');
 
     // Auth
     Route::prefix('auth')->group(function () {
@@ -126,6 +131,7 @@ Route::prefix('v1')->group(function () {
         ->prefix('vendor')
         ->group(function () {
             Route::get('dashboard', [DashboardController::class, 'index']);
+            Route::post('products/import', [VendorProductController::class, 'import']);
             Route::apiResource('products', VendorProductController::class);
 
             Route::post('products/{product}/images', [VendorProductImageController::class, 'store']);
@@ -146,6 +152,9 @@ Route::prefix('v1')->group(function () {
     Route::middleware(['auth:sanctum', EnsureActiveAccount::class, 'role:super_admin'])
         ->prefix('admin')
         ->group(function () {
+            Route::put('banners/reorder', [AdminBannerController::class, 'reorder']);
+            Route::patch('banners/{banner}/status', [AdminBannerController::class, 'status'])->whereNumber('banner')->name('admin.banners.status');
+            Route::apiResource('banners', AdminBannerController::class)->names('admin.banners')->whereNumber('banner');
             Route::get('returns', [ReturnController::class, 'index']);
             Route::patch('returns/{id}', [ReturnController::class, 'update'])->whereNumber('id');
             Route::get('customers', [CustomerController::class, 'index']);

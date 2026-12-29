@@ -286,7 +286,7 @@ class ReportService
 
         return $rows->map(fn ($r) => [
             'user_id' => (int) $r->user_id,
-            'name' => trim($r->first_name . ' ' . $r->last_name),
+            'name' => trim($r->first_name.' '.$r->last_name),
             'email' => $r->email,
             'orders' => (int) $r->orders,
             'total_spent' => $this->money($r->spent),
@@ -299,10 +299,11 @@ class ReportService
     public function couponUsage(ReportRange $range, int $limit = 50): array
     {
         $rows = DB::table('coupon_usages as cu')
+            ->join('orders as o', 'o.id', '=', 'cu.order_id')
             ->join('coupons as c', 'c.id', '=', 'cu.coupon_id')
             ->whereBetween('cu.created_at', [$range->dbStart(), $range->dbEnd()])
             ->groupBy('c.id', 'c.code', 'c.type', 'c.value')
-            ->selectRaw('c.id as coupon_id, c.code, c.type, c.value, count(*) as uses, sum(cu.discount_amount) as discount_total')
+            ->selectRaw('c.id as coupon_id, c.code, c.type, c.value, count(*) as uses, sum(o.discount_total) as discount_total')
             ->orderByDesc('uses')
             ->orderBy('c.id')
             ->limit($limit)

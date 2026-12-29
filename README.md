@@ -1,3 +1,7 @@
+# Trendora marketplace API
+
+For frontend integration, start with [FRONTEND.md](FRONTEND.md) and use [API.md](API.md) for endpoints, roles and validation. Share [Marketplace-Frontend.zip](Marketplace-Frontend.zip) with the frontend team. It includes both guides, the Postman collection and environment, the product CSV template and the banner component. Deploy the matching backend and migrations before testing against a hosted API.
+
 <p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
 <p align="center">

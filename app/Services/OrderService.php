@@ -66,7 +66,10 @@ class OrderService
     public function place(User $user, Address $address, string $paymentMethod, ?string $notes, ?string $couponCode = null): Order
     {
         return DB::transaction(function () use ($user, $address, $paymentMethod, $notes, $couponCode) {
-            $cartItems = CartItem::where('user_id', $user->id)->orderBy('id')->get();
+            $cartItems = CartItem::where('user_id', $user->id)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
 
             if ($cartItems->isEmpty()) {
                 throw ValidationException::withMessages(['cart' => ['Your cart is empty.']]);
@@ -74,6 +77,7 @@ class OrderService
 
             // Lock the product rows so two customers cannot buy the last unit at the same time
             $products = Product::whereIn('id', $cartItems->pluck('product_id'))
+                ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->load(['category', 'vendor.vendorProfile'])
@@ -186,14 +190,27 @@ class OrderService
                         'line_total' => $this->money($line),
                     ]);
 
-                    $product->decrement('stock', $quantity);
+                    $reserved = Product::whereKey($product->id)
+                        ->where('stock', '>=', $quantity)
+                        ->decrement('stock', $quantity);
+
+                    if ($reserved !== 1) {
+                        throw ValidationException::withMessages(['cart' => ['Stock changed. Please review your cart.']]);
+                    }
+
+                    // The guarded query update bypasses Product's updated event.
+                    $product->notifyStockChange($product->stock, $product->stock - $quantity);
                 }
             }
 
-            CartItem::where('user_id', $user->id)->delete();
+            $removed = CartItem::where('user_id', $user->id)->whereKey($cartItems->modelKeys())->delete();
+
+            if ($removed !== $cartItems->count()) {
+                throw ValidationException::withMessages(['cart' => ['Your cart changed. Please review it before ordering.']]);
+            }
 
             return $order->load(['vendorOrders.vendor.vendorProfile', 'vendorOrders.items']);
-        });
+        }, attempts: 3);
     }
 
     // A customer can cancel only while no vendor has started working on the order

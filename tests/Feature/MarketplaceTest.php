@@ -3,10 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Address;
+use App\Models\CartItem;
+use App\Models\Coupon;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\User;
+use App\Notifications\StockAlertNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -79,6 +82,59 @@ class MarketplaceTest extends TestCase
         $this->postJson("/api/v1/orders/$orderId/cancel")->assertOk();
         $this->assertDatabaseHas('products', ['id' => $id, 'stock' => 2]);
         $this->assertSame(3, $this->product->refresh()->stock);
+    }
+
+    public function test_vendor_stock_alerts_follow_threshold_crossings_and_restocking(): void
+    {
+        Notification::fake();
+        config(['shop.low_stock_threshold' => 2]);
+        $url = '/api/v1/vendor/products/'.$this->product->id;
+        $this->actingAs($this->seller)->patchJson($url, ['stock' => 2])->assertOk();
+        Notification::assertSentTo($this->seller, StockAlertNotification::class,
+            fn (StockAlertNotification $alert): bool => $alert->remaining === 2 && $alert->sku === 'RED'
+                && $alert->toMail($this->seller)->subject === 'Low stock for product #'.$this->product->id);
+        $this->patchJson($url, ['stock' => 1])->assertOk();
+        $this->patchJson($url, ['price' => 55])->assertOk();
+        Notification::assertSentToTimes($this->seller, StockAlertNotification::class, 1);
+        $this->getJson('/api/v1/vendor/dashboard')->assertJsonPath('data.low_stock', 1)->assertJsonPath('data.out_of_stock', 0);
+
+        $this->actingAs($this->admin)->patchJson('/api/v1/admin/products/'.$this->product->id, ['stock' => 0])->assertOk();
+        Notification::assertSentTo($this->seller, StockAlertNotification::class,
+            fn (StockAlertNotification $alert): bool => $alert->remaining === 0
+                && $alert->toMail($this->seller)->subject === 'Out of stock for product #'.$this->product->id);
+        $this->actingAs($this->seller)->getJson('/api/v1/vendor/dashboard')->assertJsonPath('data.low_stock', 0)->assertJsonPath('data.out_of_stock', 1);
+        $this->patchJson($url, ['stock' => 4])->assertOk();
+        Notification::assertSentToTimes($this->seller, StockAlertNotification::class, 2);
+        $this->patchJson($url, ['stock' => 2])->assertOk();
+        Notification::assertSentToTimes($this->seller, StockAlertNotification::class, 3);
+        Notification::assertCount(3);
+    }
+
+    public function test_checkout_alerts_vendor_only_after_commit_and_skips_low_alert_on_sellout(): void
+    {
+        Notification::fake();
+        config(['shop.low_stock_threshold' => 2]);
+        $payload = ['address_id' => $this->checkoutAddress($this->buyer), 'payment_method' => 'cod'];
+        $this->actingAs($this->buyer);
+        foreach ([1, 2] as $quantity) {
+            CartItem::create(['user_id' => $this->buyer->id, 'product_id' => $this->product->id, 'quantity' => $quantity]);
+            $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        }
+        Notification::assertSentToTimes($this->seller, StockAlertNotification::class, 2);
+        Notification::assertSentTo($this->seller, StockAlertNotification::class, fn (StockAlertNotification $alert): bool => $alert->remaining === 2);
+        Notification::assertSentTo($this->seller, StockAlertNotification::class, fn (StockAlertNotification $alert): bool => $alert->remaining === 0);
+        Notification::assertNotSentTo($this->buyer, StockAlertNotification::class);
+    }
+
+    public function test_inactive_products_and_rolled_back_stock_changes_send_no_alerts(): void
+    {
+        Notification::fake();
+        DB::beginTransaction();
+        $this->product->update(['stock' => 0]);
+        Notification::assertNothingSent();
+        DB::rollBack();
+        $this->product->refresh()->update(['stock' => 0, 'is_active' => false]);
+        Notification::assertNothingSent();
     }
 
     public function test_vendor_dashboard_is_private(): void
@@ -208,5 +264,135 @@ class MarketplaceTest extends TestCase
         $this->deleteJson($url)->assertOk();
         $this->assertModelMissing($order);
         $this->assertModelMissing($this->line);
+    }
+
+    private function checkoutAddress(User $buyer): int
+    {
+        return Address::create(['user_id' => $buyer->id, 'full_name' => 'Jane', 'phone' => '1234567890', 'address_line1' => 'Main', 'city' => 'Delhi', 'state' => 'Delhi', 'postal_code' => '110001', 'country' => 'IN'])->id;
+    }
+
+    public function test_checkout_retry_and_second_buyer_cannot_consume_the_last_unit_twice(): void
+    {
+        Notification::fake();
+        $other = User::factory()->create(['is_active' => true]);
+        $this->product->update(['stock' => 1]);
+        foreach ([$this->buyer, $other] as $buyer) {
+            CartItem::create(['user_id' => $buyer->id, 'product_id' => $this->product->id, 'quantity' => 1]);
+        }
+
+        $payload = ['address_id' => $this->checkoutAddress($this->buyer), 'payment_method' => 'cod'];
+        $this->actingAs($this->buyer)->postJson('/api/v1/orders', $payload)->assertCreated();
+        $this->postJson('/api/v1/orders', $payload)->assertUnprocessable()->assertJsonValidationErrors('cart');
+        $payload['address_id'] = $this->checkoutAddress($other);
+        $this->actingAs($other)->postJson('/api/v1/orders', $payload)->assertUnprocessable()->assertJsonValidationErrors('cart');
+        $this->assertSame(0, $this->product->refresh()->stock);
+        $this->assertSame(1, Order::where('status', 'pending')->count());
+        $this->assertDatabaseHas('cart_items', ['user_id' => $other->id, 'product_id' => $this->product->id]);
+    }
+
+    public function test_checkout_leaves_new_cart_rows_added_during_order_creation(): void
+    {
+        Notification::fake();
+        $newProduct = $this->product->replicate();
+        $newProduct->sku = 'LATER';
+        $newProduct->save();
+        CartItem::create(['user_id' => $this->buyer->id, 'product_id' => $this->product->id, 'quantity' => 1]);
+        Order::created(function () use ($newProduct): void {
+            CartItem::create(['user_id' => $this->buyer->id, 'product_id' => $newProduct->id, 'quantity' => 1]);
+        });
+        $this->actingAs($this->buyer)->postJson('/api/v1/orders', [
+            'address_id' => $this->checkoutAddress($this->buyer), 'payment_method' => 'cod',
+        ])->assertCreated();
+        $this->assertDatabaseHas('cart_items', ['product_id' => $newProduct->id]);
+        $this->assertDatabaseMissing('cart_items', ['product_id' => $this->product->id]);
+        $this->assertSame(3, $newProduct->refresh()->stock);
+    }
+
+    public function test_checkout_rolls_back_when_stock_disappears_after_validation(): void
+    {
+        Order::created(function (): void {
+            $this->product->update(['stock' => 0]);
+        });
+        $this->assertCheckoutRolledBack();
+    }
+
+    public function test_checkout_rolls_back_when_a_cart_row_is_already_consumed(): void
+    {
+        Order::created(function (): void {
+            CartItem::where('user_id', $this->buyer->id)->delete();
+        });
+        $this->assertCheckoutRolledBack();
+    }
+
+    private function assertCheckoutRolledBack(): void
+    {
+        Notification::fake();
+        config(['shop.low_stock_threshold' => 2]);
+        $cart = CartItem::create(['user_id' => $this->buyer->id, 'product_id' => $this->product->id, 'quantity' => 1]);
+        $coupon = Coupon::create(['code' => 'SAVE', 'type' => 'fixed', 'value' => 5]);
+        $this->actingAs($this->buyer)->postJson('/api/v1/orders', [
+            'address_id' => $this->checkoutAddress($this->buyer), 'payment_method' => 'cod', 'coupon_code' => 'SAVE',
+        ])->assertUnprocessable()->assertJsonValidationErrors('cart');
+        Notification::assertNothingSent();
+        $this->assertDatabaseMissing('orders', ['status' => 'pending']);
+        $this->assertDatabaseHas('cart_items', ['id' => $cart->id]);
+        $this->assertSame(3, $this->product->refresh()->stock);
+        $this->assertSame(0, $coupon->refresh()->used_count);
+        $this->assertDatabaseMissing('coupon_usages', ['coupon_id' => $coupon->id]);
+    }
+
+    public function test_partial_cancellation_reconciles_coupon_report_and_full_cancellation_releases_usage_once(): void
+    {
+        Notification::fake();
+        $vendor = User::factory()->create(['role' => 'vendor', 'is_active' => true]);
+        $vendor->vendorProfile()->create(['business_name' => 'Second Shop', 'status' => 'approved']);
+        $second = $this->product->replicate();
+        $second->vendor_id = $vendor->id;
+        $second->sku = 'SECOND';
+        $second->save();
+        $coupon = Coupon::create(['code' => 'SAVE10', 'type' => 'percent', 'value' => 10]);
+        foreach ([$this->product, $second] as $product) {
+            CartItem::create(['user_id' => $this->buyer->id, 'product_id' => $product->id, 'quantity' => 1]);
+        }
+        $id = $this->actingAs($this->buyer)->postJson('/api/v1/orders', [
+            'address_id' => $this->checkoutAddress($this->buyer), 'payment_method' => 'cod', 'coupon_code' => 'SAVE10',
+        ])->assertCreated()->json('data.id');
+        $this->assertDatabaseHas('orders', ['id' => $id, 'discount_total' => 10]);
+        $part = Order::findOrFail($id)->vendorOrders()->where('vendor_id', $vendor->id)->firstOrFail();
+        $url = "/api/v1/admin/orders/$id/vendor-orders/$part->id/status";
+        $cancel = ['status' => 'cancelled', 'reason' => 'Unavailable'];
+        $this->actingAs($this->admin)->patchJson($url, $cancel)->assertOk();
+        $this->patchJson($url, $cancel)->assertUnprocessable();
+        $this->assertDatabaseHas('orders', ['id' => $id, 'subtotal' => 50, 'discount_total' => 5]);
+        $this->getJson('/api/v1/admin/reports/coupons')->assertOk()->assertJsonPath('data.0.discount_total', '5.00');
+        $this->assertSame(1, $coupon->refresh()->used_count);
+        $this->actingAs($this->buyer)->postJson("/api/v1/orders/$id/cancel")->assertOk();
+        $this->postJson("/api/v1/orders/$id/cancel")->assertUnprocessable();
+        $this->assertSame(3, $second->refresh()->stock);
+        $this->assertSame(3, $this->product->refresh()->stock);
+        $this->assertSame(0, $coupon->refresh()->used_count);
+        $this->assertDatabaseMissing('coupon_usages', ['order_id' => $id]);
+    }
+
+    public function test_cod_updates_preserve_collection_time_and_protect_cancelled_and_refunded_orders(): void
+    {
+        $order = $this->line->order;
+        $order->update(['payment_status' => 'pending']);
+        $url = "/api/v1/admin/orders/$order->id/payment";
+        $paid = ['payment_status' => 'paid'];
+        $this->actingAs($this->buyer)->patchJson($url, $paid)->assertForbidden();
+        $this->actingAs($this->admin)->patchJson($url, $paid)->assertOk();
+        $collected = $order->refresh()->paid_at;
+        $this->assertNotNull($collected);
+        $this->travel(5)->minutes();
+        $this->patchJson($url, $paid)->assertOk();
+        $this->assertEquals($collected, $order->refresh()->paid_at);
+        $this->patchJson($url, ['payment_status' => 'pending'])->assertOk();
+        $this->assertNull($order->refresh()->paid_at);
+        $order->update(['status' => 'cancelled']);
+        $this->patchJson($url, $paid)->assertUnprocessable();
+        $order->update(['status' => 'delivered', 'payment_status' => 'refunded']);
+        $this->patchJson($url, $paid)->assertUnprocessable();
+        $this->assertDatabaseHas('orders', ['id' => $order->id, 'payment_status' => 'refunded']);
     }
 }

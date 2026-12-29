@@ -79,11 +79,13 @@ class OrderController extends Controller
                 ], 422);
             }
 
+            abort_if($found->payment_status === PaymentStatus::Refunded, 422, 'Refunded payments cannot be changed.');
+
             $paid = $data['payment_status'] === 'paid';
 
             $found->update([
                 'payment_status' => $paid ? PaymentStatus::Paid : PaymentStatus::Pending,
-                'paid_at' => $paid ? now() : null,
+                'paid_at' => $paid ? ($found->paid_at ?? now()) : null,
             ]);
 
             return new OrderResource($this->detail($order));

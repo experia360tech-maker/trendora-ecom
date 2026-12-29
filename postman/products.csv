@@ -1,0 +1,4 @@
+category_id,name,sku,price,stock,description,compare_at_price,is_active,variant_group,variant_size,variant_color
+1,Everyday Tee,TEE-BLUE-S,499.00,15,"Cotton, regular fit",599.00,1,everyday-tee,S,Blue
+1,Everyday Tee,TEE-BLUE-M,499.00,12,"Cotton, regular fit",599.00,1,everyday-tee,M,Blue
+1,Canvas Bag,BAG-001,299.00,0,,,,,,

@@ -36,7 +36,9 @@ class DashboardController
             'customer_refunds' => $money->money($money->toCents($refunds)),
             'daily_subtotals' => array_map(fn ($value) => $money->money($value), $days),
             'top_products' => $lines->groupBy('i.product_id')->selectRaw('i.product_id, max(i.product_name) as name, sum(i.quantity) as units')->orderByDesc('units')->limit(5)->get(),
-            'active_products' => $products->count(), 'low_stock' => $products->where('stock', '<=', config('shop.low_stock_threshold'))->count(),
+            'active_products' => $products->count(),
+            'low_stock' => (clone $products)->whereBetween('stock', [1, config('shop.low_stock_threshold')])->count(),
+            'out_of_stock' => $products->where('stock', 0)->count(),
         ]]);
     }
 }

@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ProductSearchRequest;
 use App\Http\Resources\ProductResource;
 use App\Models\Category;
 use App\Models\Product;
+use App\Services\ProductSearch;
 use App\Support\ArrivalWindow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -44,25 +46,12 @@ class ProductController extends Controller
         return ProductResource::collection($products)->additional(['duration_days' => $window->days]);
     }
 
-    public function index(Request $request)
+    public function index(ProductSearchRequest $request, ProductSearch $search): AnonymousResourceCollection
     {
-        $query = $this->catalog($request)
-            ->when($request->search, fn ($q, $s) => $q->where('name', 'like', "%{$s}%"))
-            ->when($request->filled('vendor_id'), fn ($q) => $q->where('vendor_id', $request->vendor_id))
-            ->when(is_numeric($request->min_price), fn ($q) => $q->where('price', '>=', $request->min_price))
-            ->when(is_numeric($request->max_price), fn ($q) => $q->where('price', '<=', $request->max_price))
-            ->when(is_numeric($request->min_rating), fn ($q) => $q->where('rating_avg', '>=', $request->min_rating));
-
-        match ($request->sort) {
-            'price_asc' => $query->orderBy('price'),
-            'price_desc' => $query->orderByDesc('price'),
-            'name' => $query->orderBy('name'),
-            'rating' => $query->orderByDesc('rating_avg')->orderByDesc('rating_count'),
-            default => $query->latest(),
-        };
+        $query = $search->apply($this->catalog($request), $request);
 
         return ProductResource::collection(
-            $query->paginate(min($request->integer('per_page', 12), 50))
+            $query->paginate($request->integer('per_page', 12))->appends($request->validated())
         );
     }
 

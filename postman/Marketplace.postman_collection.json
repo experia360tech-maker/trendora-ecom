@@ -9,6 +9,63 @@
       "name": "Public",
       "item": [
         {
+          "name": "Banners",
+          "item": [
+            {
+              "name": "GET · Index",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/banners",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "banners"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "POST · Track",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/banners/{{bannerId}}/events",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "banners",
+                    "{{bannerId}}",
+                    "events"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"event\": \"impression\"\n}"
+                }
+              }
+            }
+          ]
+        },
+        {
           "name": "Categories",
           "item": [
             {
@@ -131,6 +188,51 @@
                       "disabled": true
                     },
                     {
+                      "key": "vendor_id",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "min_rating",
+                      "value": "4",
+                      "disabled": true
+                    },
+                    {
+                      "key": "size[]",
+                      "value": "M",
+                      "disabled": true
+                    },
+                    {
+                      "key": "size[]",
+                      "value": "L",
+                      "disabled": true
+                    },
+                    {
+                      "key": "color[]",
+                      "value": "Blue",
+                      "disabled": true
+                    },
+                    {
+                      "key": "in_stock",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "on_sale",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "min_discount",
+                      "value": "25",
+                      "disabled": true
+                    },
+                    {
+                      "key": "new_only",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
                       "key": "sort",
                       "value": "price_asc",
                       "disabled": true
@@ -156,7 +258,7 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "GET /api/v1/products · public · ProductController@index"
+                "description": "GET /api/v1/products · public · ProductController@index. Select filters individually. Sort by relevance, newest, oldest, price_asc, price_desc, name, name_desc, rating, most_reviewed or discount."
               }
             },
             {
@@ -3389,6 +3491,50 @@
               }
             },
             {
+              "name": "POST · Import products from CSV",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/vendor/products/import",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "vendor",
+                    "products",
+                    "import"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{vendorToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "description": "Select products.csv after replacing the sample category IDs and SKUs. All rows must pass validation.",
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": null
+                    }
+                  ]
+                }
+              }
+            },
+            {
               "name": "POST · Create",
               "request": {
                 "method": "POST",
@@ -3740,6 +3886,395 @@
     {
       "name": "Admin",
       "item": [
+        {
+          "name": "Banners",
+          "item": [
+            {
+              "name": "GET · Index",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/admin/banners",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "banners"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "POST · Store",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/admin/banners",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "banners"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"title\": \"New arrivals\",\n  \"type\": \"announcement\",\n  \"target_type\": \"latest_arrivals\",\n  \"cta\": \"Browse\"\n}"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code === 201) pm.environment.set(\"bannerId\", pm.response.json().data.id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "POST · Upload hero",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/admin/banners",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "banners"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "title",
+                      "value": "New collection",
+                      "type": "text"
+                    },
+                    {
+                      "key": "type",
+                      "value": "hero",
+                      "type": "text"
+                    },
+                    {
+                      "key": "desktop_image",
+                      "type": "file",
+                      "src": null
+                    },
+                    {
+                      "key": "mobile_image",
+                      "type": "file",
+                      "src": null,
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code === 201) pm.environment.set(\"bannerId\", pm.response.json().data.id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "PUT · Reorder",
+              "request": {
+                "method": "PUT",
+                "url": {
+                  "raw": "{{baseUrl}}/admin/banners/reorder",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "banners",
+                    "reorder"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ids\": [\n    \"{{bannerId}}\"\n  ]\n}"
+                },
+                "description": "Replace ids with all banner IDs in the desired sequence."
+              }
+            },
+            {
+              "name": "GET · Show",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/admin/banners/{{bannerId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "banners",
+                    "{{bannerId}}"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "PUT · Update",
+              "request": {
+                "method": "PUT",
+                "url": {
+                  "raw": "{{baseUrl}}/admin/banners/{{bannerId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "banners",
+                    "{{bannerId}}"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"title\": \"Fresh picks\"\n}"
+                }
+              }
+            },
+            {
+              "name": "PATCH · Update",
+              "request": {
+                "method": "PATCH",
+                "url": {
+                  "raw": "{{baseUrl}}/admin/banners/{{bannerId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "banners",
+                    "{{bannerId}}"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"title\": \"Fresh picks\"\n}"
+                }
+              }
+            },
+            {
+              "name": "PATCH · Status",
+              "request": {
+                "method": "PATCH",
+                "url": {
+                  "raw": "{{baseUrl}}/admin/banners/{{bannerId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "banners",
+                    "{{bannerId}}",
+                    "status"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"is_active\": true\n}"
+                }
+              }
+            },
+            {
+              "name": "DELETE · Destroy",
+              "request": {
+                "method": "DELETE",
+                "url": {
+                  "raw": "{{baseUrl}}/admin/banners/{{bannerId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "banners",
+                    "{{bannerId}}"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
         {
           "name": "Categories",
           "item": [

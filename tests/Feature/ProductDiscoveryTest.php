@@ -36,6 +36,99 @@ class ProductDiscoveryTest extends TestCase
         return Product::create($attributes + ['category_id' => $this->product->category_id, 'vendor_id' => $this->seller->id, 'name' => $name, 'price' => 60, 'stock' => 2, 'status' => 'active']);
     }
 
+    public function test_search_prioritizes_exact_then_prefix_and_substring_over_other_fields(): void
+    {
+        $this->freezeTime();
+        $this->product->update(['sku' => 'INTERNAL-402']);
+        $prefix = $this->product('Shirt dress');
+        $contains = $this->product('Linen shirt');
+        $other = $this->product('Top', ['description' => 'Collared shirt']);
+        $this->product('Secret shirt', ['status' => 'pending']);
+        $this->product('Hidden', ['is_active' => false, 'description' => 'shirt']);
+        $response = $this->getJson('/api/v1/products?search=SHIRT')->assertOk();
+        $this->assertSame([$this->product->id, $prefix->id, $contains->id, $other->id], array_column($response->json('data'), 'id'));
+        $this->getJson('/api/v1/products?search=internal-402')->assertJsonCount(0, 'data');
+        $this->getJson('/api/v1/products?search=shirt&sort=price_desc')->assertJsonPath('data.0.id', $other->id);
+    }
+
+    public function test_multiword_search_combines_public_fields_and_treats_wildcards_literally(): void
+    {
+        $item = $this->product('Tunic', ['description' => '100% cotton _!', 'variant_color' => 'Blue', 'variant_size' => 'XL']);
+        $this->product('Tunic', ['description' => '100x cotton A!']);
+        $this->getJson('/api/v1/products?search=shop+clothes+blue+cotton+xl')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $item->id);
+        foreach (['100%', '_!'] as $term) {
+            $this->getJson('/api/v1/products?search='.rawurlencode($term))->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $item->id);
+        }
+        $this->getJson('/api/v1/products?search=0')->assertJsonCount(2, 'data');
+        $this->seller->vendorProfile()->update(['status' => 'rejected']);
+        $this->getJson('/api/v1/products?search=shop')->assertJsonCount(0, 'data');
+    }
+
+    public function test_option_stock_price_and_rating_filters_apply_to_the_same_visible_variant(): void
+    {
+        $parent = Category::create(['name' => 'Fashion']);
+        $this->product->category->update(['parent_id' => $parent->id]);
+        $attributes = ['variant_group' => 'tee', 'variant_size' => 'XL', 'variant_color' => 'Blue'];
+        $match = $this->product('Tee', $attributes);
+        $match->forceFill(['rating_avg' => 4.5, 'rating_count' => 3])->save();
+        $this->product('Tee', ['variant_size' => 'S'] + $attributes);
+        $this->product('Tee', ['variant_color' => 'Red'] + $attributes);
+        $this->product('Tee', ['variant_size' => 'M', 'stock' => 0] + $attributes);
+        $url = '/api/v1/products?category=fashion&vendor_id='.$this->seller->id.'&size[]=xl&size[]=m&color=blue';
+        $this->getJson($url)->assertOk()->assertJsonCount(2, 'data');
+        $this->getJson($url.'&in_stock=1')->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $match->id);
+        $this->getJson($url.'&min_price=60&max_price=60&min_rating=4.5')->assertJsonCount(1, 'data');
+        $this->getJson($url.'&max_price=0')->assertJsonCount(0, 'data');
+        $parent->update(['is_active' => false]);
+        $this->getJson('/api/v1/products?search=tee&color=Blue')->assertJsonCount(0, 'data');
+    }
+
+    public function test_sale_discount_and_new_arrivals_use_inclusive_prices_and_configured_cutoff(): void
+    {
+        $this->freezeTime();
+        $this->product->forceFill(['price' => 80, 'compare_at_price' => 100, 'created_at' => now()->subDays(14)])->save();
+        $half = $this->product('Half price', ['price' => 10, 'compare_at_price' => 20]);
+        $this->product('Regular', ['compare_at_price' => 60]);
+        $this->product('Full price');
+        $this->getJson('/api/v1/products?on_sale=1&sort=discount')->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.id', $half->id)->assertJsonPath('data.1.id', $this->product->id);
+        $this->getJson('/api/v1/products?min_discount=20')->assertJsonCount(2, 'data');
+        $this->getJson('/api/v1/products?min_discount=20.01')->assertJsonCount(1, 'data');
+        $this->getJson('/api/v1/products?new_only=1&on_sale=1')->assertJsonCount(1, 'data')->assertJsonPath('data.0.is_new', true);
+        $this->getJson('/api/v1/products?on_sale=0')->assertJsonCount(4, 'data');
+    }
+
+    public function test_discount_cutoff_includes_exact_fractional_prices(): void
+    {
+        $this->product->update(['price' => 0.07, 'compare_at_price' => 0.10]);
+        $this->getJson('/api/v1/products?min_discount=30')->assertJsonCount(1, 'data');
+        $this->getJson('/api/v1/products?min_discount=30.01')->assertJsonCount(0, 'data');
+    }
+
+    public function test_pagination_keeps_filters_and_sorts_equal_prices_by_id(): void
+    {
+        $this->freezeTime();
+        $older = $this->product('Canvas bag', ['variant_color' => 'Blue']);
+        $newer = $this->product('Travel bag', ['variant_color' => 'Blue']);
+        $first = $this->getJson('/api/v1/products?search=bag&color=blue&sort=price_asc&per_page=1')
+            ->assertOk()->assertJsonPath('meta.total', 2)->assertJsonPath('data.0.id', $newer->id);
+        $this->getJson($first->json('links.next'))->assertJsonPath('meta.total', 2)->assertJsonPath('data.0.id', $older->id);
+        $older->forceFill(['rating_avg' => 4, 'rating_count' => 7, 'created_at' => now()->subDays(3)])->save();
+        $newer->forceFill(['rating_avg' => 5, 'rating_count' => 1])->save();
+        foreach (['oldest' => $older, 'most_reviewed' => $older, 'name' => $older, 'rating' => $newer, 'newest' => $newer, 'name_desc' => $newer] as $sort => $expected) {
+            $this->getJson('/api/v1/products?search=bag&sort='.$sort)->assertJsonPath('data.0.id', $expected->id);
+        }
+    }
+
+    public function test_invalid_catalog_filters_return_422(): void
+    {
+        $this->getJson('/api/v1/products?sort=unknown&min_price=10&max_price=2&min_rating=6&per_page=0&page=-1&min_discount=101&in_stock=maybe&search[]=shirt&size[][]=M')
+            ->assertUnprocessable()->assertJsonValidationErrors(['sort', 'max_price', 'min_rating', 'per_page', 'page', 'min_discount', 'in_stock', 'search', 'size.0']);
+        $this->getJson('/api/v1/products?search=one+two+three+four+five+six+seven+eight+nine+ten+eleven')
+            ->assertUnprocessable()->assertJsonValidationErrors('search');
+    }
+
     public function test_history_is_private_ordered_and_clearable(): void
     {
         $url = '/api/v1/recently-viewed';

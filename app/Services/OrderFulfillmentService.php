@@ -15,9 +15,7 @@ use Illuminate\Validation\ValidationException;
 // pending -> confirmed -> shipped -> delivered (or cancelled before it ships)
 class OrderFulfillmentService
 {
-    public function __construct(private OrderService $orders, private CouponService $coupons)
-    {
-    }
+    public function __construct(private OrderService $orders, private CouponService $coupons) {}
 
     public static function allowedNext(OrderStatus $from): array
     {
@@ -32,12 +30,13 @@ class OrderFulfillmentService
     public function update(VendorOrder $vendorOrder, OrderStatus $to, array $data = []): VendorOrder
     {
         DB::transaction(function () use ($vendorOrder, $to, $data) {
+            $order = Order::lockForUpdate()->findOrFail($vendorOrder->order_id);
             $part = VendorOrder::lockForUpdate()->findOrFail($vendorOrder->id);
             $from = $part->status;
 
             if (! in_array($to->value, self::allowedNext($from), true)) {
                 throw ValidationException::withMessages([
-                    'status' => ['The status cannot be changed from ' . $from->value . ' to ' . $to->value . '.'],
+                    'status' => ['The status cannot be changed from '.$from->value.' to '.$to->value.'.'],
                 ]);
             }
 
@@ -58,8 +57,6 @@ class OrderFulfillmentService
             }
 
             $part->update($fields);
-
-            $order = Order::lockForUpdate()->findOrFail($part->order_id);
 
             if ($to === OrderStatus::Cancelled) {
                 $this->recalculateTotals($order);

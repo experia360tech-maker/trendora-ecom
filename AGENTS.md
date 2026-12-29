@@ -17,6 +17,14 @@ Laravel 13 with Sanctum. Find the endpoint in `routes/api.php` under `/api/v1`, 
 | Analytics | Admin/DashboardController and Admin/ReportController use ReportService and `app/Support/ReportRange.php`. JSON and CSV reports cover sales, products, vendors, customers, coupons and inventory. |
 | Mail and UI | `app/Notifications`, `app/Support/Notifier.php` and FrontendUrl handle messages and links. `config/frontend.php` points to website, vendor and admin clients. The Laravel /admin/categories Blade page uses the super-admin bearer API for sorting and visibility. Category::visibleIds resolves active ancestors once per request. Hidden branches stay out of product feeds and checkout. |
 
+Stock alerts email the active, approved vendor when an active listing drops from above LOW_STOCK_THRESHOLD (default 5) into the low range or reaches zero. Product updates and the guarded checkout decrement call Product::notifyStockChange. Delivery waits for commit. Vendor dashboard low_stock excludes out_of_stock.
+
+Vendor CSV imports use POST /api/v1/vendor/products/import, ProductCsvImport and VendorProductService. Keep creation and variant rules shared with single-product requests. Imports require SKUs, create pending listings atomically and return row errors. ProductImportTest exercises the sample CSV.
+
+Homepage banners use /admin/banners, /banners/preview and public/marketplace-banners.js. Run create_banners_table before enabling. Banner::published applies availability and schedule. Admin/BannerController owns WebP uploads and cleanup. BannerTest covers access, targeting, scheduling and tracking. Include public/marketplace-banners.js in Marketplace-Frontend.zip.
+
+Public GET /api/v1/products uses ProductSearchRequest and ProductSearch after Product::visible and category filtering. Keep terms grouped inside visibility constraints, avoid SKU exposure and retain the final ID tie-breaker. See ProductDiscoveryTest for multi-word matching, variant filters, prices, discount precision, new arrivals and pagination.
+
 ## Order rules to preserve
 
 - OrderService calculates in cents. `config/shop.php` defaults to INR and Asia/Kolkata. Discount precedes tax and the free shipping threshold. Compare preview and placement whenever pricing changes.
@@ -28,12 +36,12 @@ Laravel 13 with Sanctum. Find the endpoint in `routes/api.php` under `/api/v1`, 
 
 1. Keep local databases and credentials out of Git. SuperAdminSeeder only creates a new administrator when both INITIAL_ADMIN_EMAIL and INITIAL_ADMIN_PASSWORD are configured. Remove these secrets after seeding.
 2. `render.yaml` builds PHP 8.4 with Apache and checks GD WebP support. `start.sh` runs pending migrations for MySQL `trendora_ecom` without seeding. Keep DB_URL unset. Verify database capacity and backups. Only legacy images use MEDIA_DISK. After migrating, check `php artisan images:import --dry-run` on the host containing old files. Run `php artisan images:import` to copy valid gallery files and update matching order paths. Originals remain in place. Export blobs and restore paths before rolling back. The stateless homepage and /api/v1/health share HealthController database checks and return 503 if disconnected. `/up` checks application health and `/api/v1/health` checks database connectivity.
-3. Extend feature tests for duplicate checkout, last-unit contention, cancellation, discounts, payment status and report reconciliation. OrderService reads the cart before product locks and clears all user rows. Check simultaneous submissions and edits. Partial cancellation updates order discounts while ReportService sums original coupon usage amounts.
+3. OrderService locks cart rows and products, checks stock on decrement and removes only the purchased rows. Fulfillment locks the parent before a vendor part. Coupon reports use current order discounts while usage rows retain the original amount. Repeated COD payment updates preserve paid_at and refunded payments cannot be overwritten. MarketplaceTest covers rollbacks and retries. Verify simultaneous checkouts on isolated MySQL.
 4. Online payment, gateway webhooks, commissions, vendor payouts and carrier integrations remain outside this branch. The public storefront and panel clients live outside this codebase if present.
 
 ## Marketplace modules
 
-Read `API.md` for the operation table, role requirements and workflow examples. Run the two December 18 migrations before serving the new routes.
+Read `API.md` for the operation table, role requirements and workflow examples. Apply pending migrations including create_banners_table before serving the new routes.
 
 - ReturnController handles paid delivered lines in order_returns. Admin records manual refunds against a unique reference. Order totals stay historical. Dashboard refunds are separate from gross sales. Admin/OrderController prevents payment overrides during returns.
 - Variant options are individual Product rows grouped by vendor and variant_group. Vendor/ProductController validates options, public ProductController loads visible siblings, OrderService snapshots the label. Cart and order APIs use the selected product ID.
@@ -41,7 +49,7 @@ Read `API.md` for the operation table, role requirements and workflow examples. 
 - InvoiceController renders resources/views/invoices/show.blade.php for owners and admins. Browser printing handles PDF export.
 
 - Product discovery uses RecentlyViewedController (explicit customer POST, newest 20 distinct IDs in recent_product_views, remove or clear) and RecommendationController (public related by slug and customer suggestions from views and wishlist). Product::visible and ProductResource govern catalog access and card fields. Keep public detail reads side-effect free. See ProductDiscoveryTest for ordering, isolation, filtering and fallback.
-- After route changes update API.md, FRONTEND.md, postman/Marketplace.postman_collection.json and rebuild Marketplace-Frontend.zip with both guides and both postman/ files. ApiDocumentationTest checks the guide against the route list.
+- After route changes update API.md, FRONTEND.md, postman/Marketplace.postman_collection.json and rebuild Marketplace-Frontend.zip with both guides and the Postman collection, environment and postman/products.csv. ApiDocumentationTest checks the guide against the route list.
 
 - Latest arrivals use GET /api/v1/latest-arrivals and super-admin GET/PUT /api/v1/admin/settings/latest-arrivals. Apply the create_arrival_settings_table migration before serving product responses. ArrivalWindow shares the creation cutoff across the feed and ProductResource.is_new once per request. Default 14 days, valid 1–365. ProductDiscoveryTest covers expiration and permissions.
 

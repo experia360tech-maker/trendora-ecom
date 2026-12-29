@@ -2,6 +2,13 @@
 
 All paths below include the API prefix. Use the deployment origin as the base URL. Use JSON with Accept and Content-Type set to application/json except for file uploads and HTML invoices. Replace route parameters with numeric IDs unless the path specifies a slug or a signed verification link.
 
+## Frontend integration map
+
+Use [FRONTEND.md](FRONTEND.md) for client examples. The workflow sections use paths relative to /api/v1 unless the prefix is shown. The [route reference](#route-reference) includes the full paths.
+
+- [Catalog search](#catalog-search) and [homepage banners](#homepage-banners) are available to guests. Only super admins manage banners.
+- [Stock counts and alerts](#vendor-dashboard) and [CSV import](#bulk-product-import) require an approved vendor account.
+
 ## Sign in and place an order
 
 1. POST `/api/v1/auth/login` with `{"email":"buyer@example.com","password":"your-password","panel":"website"}`. Panels are website, vendor or admin. Use the returned token as `Authorization: Bearer <token>` on protected requests. Vendors need approval. Signing out invalidates the current token.
@@ -19,6 +26,12 @@ POST `/api/v1/returns` with `{"order_item_id":45,"reason":"Wrong size"}`. Use an
 
 PATCH `/api/v1/admin/returns/{id}` with `{"status":"approved"}` or `{"status":"rejected"}`. Rejection is final. After physically receiving the goods and paying the customer outside this API, PATCH the approved request with `{"status":"refunded","reference":"CASH-2026-123","restock":true}`. Use a unique, non-sensitive receipt reference. Restock defaults to false. Payment stays paid until refunded amounts cover the full order. Check the return list for partial refunds. No money moves through this endpoint.
 
+### Bulk product import
+
+Approved vendors can POST `/api/v1/vendor/products/import` with a multipart field named `file`. Start with [products.csv](postman/products.csv). Use a comma-separated UTF-8 .csv up to 1 MiB with at most 100 products. Replace the sample category IDs with active category IDs and choose unused SKUs. The required columns are `category_id`, `name`, `sku`, `price` and `stock`. Optional columns are `description`, `compare_at_price`, `is_active` (1 or 0), `variant_group`, `variant_size` and `variant_color`. Column order is flexible. Blank optional cells use the defaults. Quote fields containing commas.
+
+Each row creates one pending listing under the authenticated vendor. Existing listings are never updated. The response is HTTP 201 with `{"data":{"created":2,"product_ids":[41,42]}}` in file order. HTTP 422 leaves the entire batch unsaved. Check `errors.file` for file issues and keys like `rows.3.sku` for record errors. The header is record 1. Upload images separately using the returned IDs.
+
 ### Variants
 
 POST `/api/v1/vendor/products` once per option, for example
@@ -29,7 +42,9 @@ Use the same vendor and group, a unique SKU and a distinct size or color for eac
 
 ### Vendor dashboard
 
-GET `/api/v1/vendor/dashboard?range=7d` returns data with range, currency, order_status counts, delivered_subtotal, customer_refunds, daily_subtotals keyed by date, top_products by units, active_products and low_stock. Subtotals are gross merchandise values before discounts and exclude shipping and tax. Refunds refer to orders placed in the selected period. These figures do not calculate vendor payouts. Inventory is current. Date ranges use shop time and default to 30d. Options include today, yesterday, 7d, 30d, 90d, this_month, last_month, this_year and custom with from and to in YYYY-MM-DD format, up to 366 days.
+GET `/api/v1/vendor/dashboard?range=7d` returns data with range, currency, order_status counts, delivered_subtotal, customer_refunds, daily_subtotals keyed by date, top_products by units, active_products, low_stock and out_of_stock. Low stock counts active listings with 1 through LOW_STOCK_THRESHOLD units (default 5). Out of stock counts active listings with zero units. Subtotals are gross merchandise values before discounts and exclude shipping and tax. Refunds refer to orders placed in the selected period. These figures do not calculate vendor payouts. Inventory is current. Date ranges use shop time and default to 30d. Options include today, yesterday, 7d, 30d, 90d, this_month, last_month, this_year and custom with from and to in YYYY-MM-DD format, up to 366 days.
+
+Example dashboard fields are `{"data":{"active_products":24,"low_stock":3,"out_of_stock":2}}`. Low stock excludes sold-out products. LOW_STOCK_THRESHOLD defaults to 5. After checkout or a stock edit commits, the active, approved vendor receives an email when an active listing falls from above the threshold into the low range or drops to zero. A direct drop to zero sends only the sold-out alert. Repeated decreases within the low range do not send another low-stock email. There is no separate alert endpoint.
 
 ### Admin customers
 
@@ -55,11 +70,43 @@ GET /products/{slug}/recommendations is public. It matches the same category, ex
 
 All three lists accept optional integer limit from 1 to 20 (invalid values return 422). Defaults are 20 for history and 8 for suggestions. Responses use the catalog product card shape in `{"data":[]}` without pagination. Customer-only routes return 401 without authentication and 403 for the wrong role.
 
+## Catalog search
+
+GET /products?search=blue+shirt&size[]=M&size[]=L&in_stock=1&sort=price_asc searches visible listings. All words must match, but they can appear in different public fields. Search covers name, description, size, color, category name and vendor business name. SKU stays private. Percent signs and underscores are literal. Use up to 120 characters and 10 distinct words.
+
+| Filter | Meaning |
+| --- | --- |
+| category, vendor_id | Category slug including descendants, positive vendor user ID |
+| min_price, max_price, min_rating | Inclusive nonnegative prices and minimum rating from 0 to 5 |
+| size, color | Exact variant options ignoring case. Use one value or up to 20 values with size[] or color[]. Options within one field are alternatives. Both fields must match the same listing. |
+| in_stock, on_sale, new_only | 1 restricts results to available stock, a price below compare_at_price or products in the configured arrival window respectively. 0 disables that restriction. |
+| min_discount | Minimum percentage off compare_at_price, from 0 to 100 with up to two decimal places. Positive values require a sale. |
+
+Sort by relevance, newest, oldest, price_asc, price_desc, name, name_desc, rating, most_reviewed or discount (highest percentage first). Without an explicit sort, searches prioritize exact product names, then prefixes, then other name matches, then other fields. Newest comes first otherwise. IDs break ties deterministically. Page numbers start at 1. per_page defaults to 12 and accepts 1–50. Pagination links preserve validated filters. Invalid values, unknown sort modes and reversed price ranges return 422.
+
 ## Latest arrivals
 
 GET /latest-arrivals is public. Optional query fields are category (slug including descendants), per_page (1–50, default 12) and page (positive integer). The response contains data[], links, meta and a top-level duration_days. Products are visible catalog entries sorted by created_at descending, then ID descending. Out-of-stock items remain visible. ProductResource includes a boolean is_new across listings, details and variants. The window runs from creation until the exact expiry instant, excluding future dates. Approval and edits do not reset it.
 
 Super admins can read GET /admin/settings/latest-arrivals or send PUT to the same path with `{"duration_days":7}`. Both return `{"data":{"duration_days":7}}` for a seven-day window. The default is 14 days. Only whole numbers from 1 to 365 are valid. Invalid input returns 422. Changes apply to subsequent requests.
+
+## Homepage banners
+
+Apply the create_banners_table migration first. GET /banners returns data[] sorted by sort_order and ID. Use ?type=hero to filter. Disabled, upcoming, expired and unavailable catalog destinations are omitted. The start is inclusive and the end exclusive. Images are public WebP URLs. Keep unpublished artwork private outside this system if URL access must be restricted.
+
+Super admins can create a disabled announcement with POST /admin/banners and `{"title":"Shop the new collection","type":"announcement","target_type":"latest_arrivals","cta":"Explore"}`. Other types are hero, promotion, category, new_arrivals, featured_collection and flash_sale. They require desktop_image on creation. Optional mobile_image falls back to desktop. Upload JPEG, PNG or WebP files up to 2 MiB each and 12 megapixels, 10000 pixels maximum per side. Use multipart POST with _method=PATCH for file replacement. Set remove_mobile=1 to remove a mobile override.
+
+Fields include title, subtitle, cta, type, target_type, target_value, is_active, sort_order, starts_at and ends_at. Send dates as YYYY-MM-DD HH:mm:ss in SHOP_TIMEZONE (Asia/Kolkata by default). Responses use ISO 8601. Null clears dates. Flash sales require ends_at. For target_type product or category use the visible slug in target_value. For vendor use the approved vendor user ID as a string. For custom use an HTTPS URL. No value is needed for products, latest_arrivals or none. A CTA needs a destination. PATCH status takes is_active. PUT reorder takes ids with every banner ID once in desired order.
+
+POST /banners/{banner}/events accepts event impression or click and returns 204. Only published banners accept events. Clicks require a destination. Requests are rate limited. Admin responses include impressions, clicks and ctr_percent (100 times clicks divided by impressions, zero with no impressions). These are reported events, not verified unique visitors.
+
+Example public response for an announcement
+
+```json
+{"data":[{"id":8,"type":"announcement","title":"New arrivals","subtitle":null,"cta":"Browse","target_type":"latest_arrivals","target_value":null,"desktop_image":null,"mobile_image":null,"sort_order":0,"starts_at":null,"ends_at":null}]}
+```
+
+The admin list adds is_active, impressions, clicks and ctr_percent per banner. Creation returns 201 with one object under data. Details, edits and status updates return 200 with data. Reorder with `{"ids":[8,4,12]}` using the actual complete list. Reorder and delete return 204. The public event endpoint accepts `{"event":"impression"}` or `{"event":"click"}`. Treat a 404 as an unavailable banner and respect Retry-After on 429.
 
 ## Category administration
 
@@ -78,6 +125,14 @@ The last column lists controller actions and request fields from form requests w
 | `PATCH /api/v1/addresses/{address}` | customer | AddressController@update · label, full_name, phone, address_line1, address_line2, landmark, city, state, postal_code, country, is_default |
 | `DELETE /api/v1/addresses/{address}` | customer | AddressController@destroy |
 | `PATCH /api/v1/addresses/{address}/default` | customer | AddressController@setDefault |
+| `GET /api/v1/admin/banners` | super_admin | BannerController@index |
+| `POST /api/v1/admin/banners` | super_admin | BannerController@store |
+| `PUT /api/v1/admin/banners/reorder` | super_admin | BannerController@reorder |
+| `GET /api/v1/admin/banners/{banner}` | super_admin | BannerController@show |
+| `PUT /api/v1/admin/banners/{banner}` | super_admin | BannerController@update |
+| `PATCH /api/v1/admin/banners/{banner}` | super_admin | BannerController@update |
+| `PATCH /api/v1/admin/banners/{banner}/status` | super_admin | BannerController@status |
+| `DELETE /api/v1/admin/banners/{banner}` | super_admin | BannerController@destroy |
 | `GET /api/v1/admin/categories` | super_admin | CategoryController@index |
 | `POST /api/v1/admin/categories` | super_admin | CategoryController@store · parent_id, name, description, image, is_active, sort_order |
 | `GET /api/v1/admin/categories/{category}` | super_admin | CategoryController@show |
@@ -145,6 +200,8 @@ The last column lists controller actions and request fields from form requests w
 | `PUT /api/v1/cart/items/{item}` | customer | CartController@updateItem · quantity |
 | `DELETE /api/v1/cart/items/{item}` | customer | CartController@removeItem |
 | `POST /api/v1/cart/merge` | customer | CartController@merge · items, items.*.product_id, items.*.quantity |
+| `GET /api/v1/banners` | public | BannerController@index |
+| `POST /api/v1/banners/{banner}/events` | public | BannerController@track |
 | `GET /api/v1/categories` | public | CategoryController@index |
 | `GET /api/v1/categories/{slug}` | public | CategoryController@show |
 | `GET /api/v1/checkout` | customer | CheckoutController@show · address_id, coupon_code |
@@ -154,7 +211,7 @@ The last column lists controller actions and request fields from form requests w
 | `GET /api/v1/orders/{order}` | customer | OrderController@show |
 | `POST /api/v1/orders/{order}/cancel` | customer | OrderController@cancel · reason |
 | `GET /api/v1/orders/{order}/invoice` | customer | InvoiceController@show |
-| `GET /api/v1/products` | public | ProductController@index |
+| `GET /api/v1/products` | public | ProductController@index · search, category, vendor_id, size, color, min_price, max_price, min_rating, in_stock, on_sale, min_discount, new_only, sort, page, per_page |
 | `GET /api/v1/products/{slug}` | public | ProductController@show |
 | `GET /api/v1/products/{slug}/reviews` | public | ReviewController@forProduct · rating, sort |
 | `PUT /api/v1/profile` | account | ProfileController@update · first_name, last_name, date_of_birth, gender |
@@ -173,6 +230,7 @@ The last column lists controller actions and request fields from form requests w
 | `PATCH /api/v1/vendor/orders/{order}/status` | vendor | OrderController@updateStatus · status, tracking_number, carrier, reason |
 | `GET /api/v1/vendor/products` | vendor | ProductController@index |
 | `POST /api/v1/vendor/products` | vendor | ProductController@store · variant_group, variant_size, variant_color, category_id, name, sku, description, price, compare_at_price, stock, is_active |
+| `POST /api/v1/vendor/products/import` | vendor | ProductController@import · file |
 | `GET /api/v1/vendor/products/{product}` | vendor | ProductController@show |
 | `PUT /api/v1/vendor/products/{product}` | vendor | ProductController@update · variant_group, variant_size, variant_color, category_id, name, sku, description, price, compare_at_price, stock, is_active |
 | `PATCH /api/v1/vendor/products/{product}` | vendor | ProductController@update · variant_group, variant_size, variant_color, category_id, name, sku, description, price, compare_at_price, stock, is_active |
